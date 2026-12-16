@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Explainable CP-SAT: Sudoku</title>
+    <meta name="description" content="Google's CP-SAT solver running in your browser, explaining each step of its reasoning." />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Crect width='30' height='30' rx='5' fill='%232f5d8a'/%3E%3Cpath d='M10 3v24M20 3v24M3 10h24M3 20h24' stroke='%23fff' stroke-width='2'/%3E%3C/svg%3E" />
+    <script type="module" crossorigin src="/assets/main-7IpDbj83.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/style-B_-ZrpBc.css">
+  </head>
+  <body>
+    <header class="top">
+      <div>
+        <h1>Explainable CP-SAT</h1>
+        <p class="tagline">
+          A constraint solver that shows its work. Google's CP-SAT runs in your browser and explains a Sudoku one
+          deduction at a time, citing only the rules and facts each step needs.
+        </p>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="panel controls" aria-label="Puzzle">
+        <label for="preset">Puzzle</label>
+        <select id="preset"></select>
+        <p id="preset-note" class="note"></p>
+        <label for="puzzle">Or paste 81 digits (0 or . for blanks)</label>
+        <textarea id="puzzle" rows="4" spellcheck="false"></textarea>
+        <label for="mode">Mode</label>
+        <select id="mode">
+          <option value="solve">Solve only (fastest)</option>
+          <option value="explain" selected>Solve and explain</option>
+          <option value="graph">Solve, explain, then find a cheaper path</option>
+          <option value="all">Everything (slow): all branches, search, re-prove, profile</option>
+        </select>
+        <div id="all-limits" class="limits" hidden>
+          <label for="max-solutions">Count and walk up to</label>
+          <span><input id="max-solutions" type="number" min="1" max="5000" value="100" /> solutions</span>
+          <label for="max-seconds">or for up to</label>
+          <span><input id="max-seconds" type="number" min="1" max="600" value="60" /> seconds each</span>
+        </div>
+        <label for="tier">Reasoning allowed</label>
+        <select id="tier">
+          <option value="1">Tier 1: one rule at a time</option>
+          <option value="2">Tier 2: up to two rules</option>
+          <option value="3" selected>Tier 3: any number of rules</option>
+        </select>
+        <label class="check"><input type="checkbox" id="skip-trivial" checked /> Hide bookkeeping steps</label>
+        <div class="buttons">
+          <button id="run" class="primary">Explain</button>
+          <button id="stop" disabled>Stop</button>
+        </div>
+        <button id="improve" disabled title="Try runner-up steps and re-explain from there, keeping any cheaper complete path (up to 30 s)">
+          Find a cheaper path
+        </button>
+        <div class="buttons">
+          <button id="save" disabled title="Download this explanation (all its paths and branches) as a file">Save</button>
+          <button id="load" title="Open a saved explanation; every step is re-proved as it loads">Load…</button>
+          <input id="load-file" type="file" accept=".json,application/json" hidden />
+        </div>
+        <p id="status" class="status" role="status">Loading the solver…</p>
+        <div id="solutions" class="solutions" aria-label="Solutions"></div>
+      </section>
+
+      <section class="panel board-panel" aria-label="Board">
+        <div id="grid" class="grid" role="grid" aria-label="Sudoku grid"></div>
+        <div class="nav">
+          <button id="prev" title="Previous step (←)">←</button>
+          <span id="position">Start</span>
+          <button id="next" title="Next step (→)">→</button>
+        </div>
+        <div id="detail" class="detail"></div>
+        <ul class="legend">
+          <li><span class="sw sw-rule"></span>cells the cited rules cover</li>
+          <li><span class="sw sw-premise"></span>premise (known fact used)</li>
+          <li><span class="sw sw-elim"></span>candidate ruled out</li>
+          <li><span class="sw sw-place"></span>digit placed</li>
+          <li><span class="sw sw-assumed"></span>assumed at a choice point</li>
+          <li><span class="sw sw-differs"></span>previewed solution differs from this path</li>
+        </ul>
+      </section>
+
+      <section class="panel steps-panel" aria-label="Steps">
+        <h2>Steps <span id="count" class="muted"></span></h2>
+        <ol id="steps" class="steps"></ol>
+      </section>
+    </main>
+
+    <section class="panel graph-panel" aria-label="Reasoning graph">
+      <h2>Reasoning graph</h2>
+      <p class="note">
+        Each dot is a step on the current path, left to right in explanation order (bookkeeping steps hidden when they
+        are hidden above). Lower dots rest on longer chains of earlier steps (the numbers at the left are that depth). A line means "this step uses a fact that
+        step derived". Select a step to highlight everything it builds on; click a dot to select it.
+      </p>
+      <p id="graph-dead" class="note graph-dead" hidden><span></span> <button></button></p>
+      <div id="graph" class="graph"></div>
+      <ul class="legend">
+        <li><span class="sw sw-t1"></span>tier 1 (one rule)</li>
+        <li><span class="sw sw-t2"></span>tier 2 (two rules)</li>
+        <li><span class="sw sw-t3"></span>tier 3 (many rules)</li>
+        <li><span class="sw sw-assume"></span>a guess (click to highlight what rests on it)</li>
+        <li><span class="sw sw-contradiction">✕</span>contradiction (dead end)</li>
+      </ul>
+      <p class="note"><a href="./how.html">How it works →</a></p>
+    </section>
+
+    <details id="compare-panel" class="panel compare-panel" open hidden>
+      <summary><h2>Branch map</h2></summary>
+      <p class="note">
+        When nothing more follows, the explanation picks a cell and splits into one branch per digit it can still take.
+        With tier 3 that happens only while several solutions remain, and every branch has one. Below tier 3 it is a
+        guess, and a wrong guess ends in a contradiction. Each line is a branch: its length is the steps it takes, its
+        weight the solutions down it. Click two lines to see where they part; click a branch not followed to explain it.
+      </p>
+      <ul class="legend">
+        <li><span class="bm-key solved"></span>reaches a solution</li>
+        <li><span class="bm-key split"></span>splits again (cell above)</li>
+        <li><span class="bm-key dead">✕</span>dead end (a contradiction)</li>
+        <li><span class="bm-key cut"></span>not followed</li>
+        <li><span class="key key-a"></span>branch A</li>
+        <li><span class="key key-b"></span>branch B</li>
+      </ul>
+      <div class="bm-pick">
+        <p id="bm-summary" class="run-summary"></p>
+        <div class="buttons">
+          <button id="bm-show-a" disabled>Show A in the steps</button>
+          <button id="bm-show-b" disabled>Show B in the steps</button>
+          <button id="bm-clear" disabled>Clear</button>
+        </div>
+      </div>
+      <div id="branch-map" class="branch-map-box"></div>
+      <details id="cmp-bonus" class="bonus">
+      <summary>On the board: compare two options of one choice point</summary>
+      <p class="note">
+        Where two branches of one choice point end up different, and how each choice spreads across the grid after it
+        is made. Picking two lines on the map sets this to the point where they part.
+      </p>
+      <div class="compare-controls">
+        <label>Choice point <select id="cmp-choice"></select></label>
+        <label><span class="key key-a"></span>Branch A <select id="cmp-a"></select></label>
+        <label><span class="key key-b"></span>Branch B <select id="cmp-b"></select></label>
+        <button id="cmp-explain" hidden></button>
+      </div>
+      <p id="cmp-summary" class="run-summary"></p>
+      <div id="cmp-boards" class="compare-boards">
+        <figure>
+          <figcaption>Where they end up different</figcaption>
+          <div id="cmp-diff" class="mini-board big"></div>
+          <ul class="legend">
+            <li><span class="sw sw-shared"></span>known before the choice</li>
+            <li><span class="sw sw-same"></span>both place the same digit</li>
+            <li><span class="key key-a"></span>A's digit</li>
+            <li><span class="key key-b"></span>B's digit (· = still open)</li>
+          </ul>
+        </figure>
+        <figure>
+          <figcaption id="cmp-cap-a"></figcaption>
+          <div id="cmp-ripple-a" class="mini-board"></div>
+        </figure>
+        <figure>
+          <figcaption id="cmp-cap-b"></figcaption>
+          <div id="cmp-ripple-b" class="mini-board"></div>
+        </figure>
+      </div>
+      <div id="cmp-replay" class="compare-replay">
+        <button id="cmp-play">Play</button>
+        <input id="cmp-step" type="range" min="0" max="0" value="0" aria-label="Steps after the choice" />
+        <span id="cmp-step-label" class="muted"></span>
+        <span class="ripple-key"><span class="muted">placed</span> <span class="rk ripple-0"></span><span class="rk ripple-1"></span><span class="rk ripple-2"></span><span class="rk ripple-3"></span><span class="rk ripple-4"></span> <span class="muted">soonest → latest after the choice</span></span>
+      </div>
+      <details class="chart-table">
+        <summary>Show as a table</summary>
+        <table id="cmp-table"></table>
+      </details>
+      </details>
+    </details>
+
+    <details id="lab-panel" class="panel lab-panel" open hidden>
+      <summary><h2>Run details <span id="lab-stats" class="muted"></span></h2></summary>
+      <p id="lab-note" class="note"></p>
+      <p id="run-summary" class="run-summary"></p>
+      <div class="chart-head">
+        <h3>Per step, on the path shown</h3>
+        <div class="seg" role="group" aria-label="Measure">
+          <button data-measure="ms" aria-pressed="true">Time</button>
+          <button data-measure="cost" aria-pressed="false">Cost</button>
+          <button data-measure="solves" aria-pressed="false">Solver calls</button>
+        </div>
+      </div>
+      <div id="step-chart" class="chart"></div>
+      <div class="chart-head"><h3>Where the time went</h3></div>
+      <div id="time-chart" class="chart"></div>
+      <div id="stage-block" hidden>
+        <div class="chart-head"><h3>Stages of the run</h3></div>
+        <div id="stage-chart" class="chart"></div>
+      </div>
+      <div class="chart-head"><h3>Log</h3></div>
+      <div class="buttons">
+        <button id="lab-log-save" disabled>Download log</button>
+        <button id="lab-report-save" disabled>Download report</button>
+      </div>
+      <pre id="lab-log" class="lab-log"></pre>
+    </details>
+
+    <section id="walk-panel" class="panel walk-panel" aria-label="State graph" hidden>
+      <h2>State graph <span id="walk-stats" class="muted"></span></h2>
+      <p class="note">
+        Each dot is a state: which facts are known. The top line is the greedy path (always the cheapest next move),
+        the bottom line the cheapest complete path the search found; where they share a state they run together on
+        the middle line. Click a dot, or a move below, to stand on that state: the board shows it.
+      </p>
+      <div id="walk-map" class="walk-map-box"></div>
+      <ul class="legend">
+        <li><span class="sw sw-walk-first"></span>greedy path only</li>
+        <li><span class="sw sw-walk-best"></span>cheapest path only</li>
+        <li><span class="sw sw-walk-both"></span>both</li>
+      </ul>
+      <div id="walk-node" class="walk-node"></div>
+    </section>
+
+    <section class="about panel">
+      <h2>How it works <a class="more" href="./how.html">more, with diagrams →</a></h2>
+      <p>
+        The puzzle is an ordinary CP-SAT model: 729 true/false variables ("cell r3c5 holds a 7") and 324 rules, each
+        saying that exactly one of nine variables is true (a cell holds one digit; a row, column or box holds each digit
+        once). Each step is found by asking the solver small questions:
+      </p>
+      <ol>
+        <li><strong>Tier 1.</strong> For each rule, together with the facts already known, which facts are forced in every solution? This finds singles and eliminations.</li>
+        <li><strong>Tier 2.</strong> The same, for pairs of rules that share an unknown fact (a cell and a digit). This finds pointing and box–line reductions.</li>
+        <li><strong>Tier 3.</strong> Ask the full model to refute a candidate fact, take the infeasibility core CP-SAT returns, and shrink it until no rule or premise can be removed.</li>
+      </ol>
+      <p>
+        Each step's cost counts the rules (5 each) and known facts (1 each) it cites, and the cheapest step wins. The
+        method follows Bogaerts, Gamba &amp; Guns,
+        <a href="https://arxiv.org/abs/2006.06343">"A framework for step-wise explaining how to solve constraint satisfaction problems"</a>
+        (2021) and Gamba, Bogaerts &amp; Guns,
+        <a href="https://arxiv.org/abs/2105.11763">"Efficiently explaining CSPs with unsatisfiable subset optimization"</a>
+        (2021). The solver is OR-Tools CP-SAT 9.15 compiled to WebAssembly
+        (<a href="https://github.com/Axelwickm/or-tools-wasm">cp-sat-wasm</a>). Its many small questions are spread
+        over several Web Workers, each running its own copy of the solver. Nothing is sent to a server.
+      </p>
+      <p>
+        Before explaining, the solver counts solutions (up to 20) by finding one, forbidding it, and asking again. A
+        proper Sudoku has exactly one. When a puzzle has several, the explanation continues until nothing more is
+        forced, then stops at a choice point: the cell where the remaining solutions differ that has the fewest
+        options. The option shared by the most solutions is assumed and explained; any other option is explained when
+        you pick it.
+      </p>
+      <p>The engine is not specific to Sudoku: it explains any CP-SAT model whose constraints are grouped into named rules.</p>
+    </section>
+
+  </body>
+</html>

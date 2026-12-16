@@ -1,0 +1,24 @@
+# Cloudflare static assets: Vite fingerprints everything under /assets/, so a
+# file there never changes. Cache it for a year; the browser then also keeps
+# its compiled copy of the solver's WASM, which cuts solver start-up on later
+# visits by more than half (about 660 ms to 250 ms per worker, measured).
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# Cross-origin isolation: without it browsers withhold SharedArrayBuffer, which
+# the incremental kernel needs (a pthread build). The pages embed nothing from
+# other origins, so nothing breaks; links to other sites still work.
+# Strict content policy, as on the other public sites: nothing from other
+# origins, no inline script or style. WebAssembly needs 'wasm-unsafe-eval'; the
+# solver runtime starts its thread workers from blob: URLs; and protobuf.js
+# (inside cp-sat-wasm) compiles its encoders with Function(), which needs
+# 'unsafe-eval'. Acceptable here: no third-party script and no user-supplied
+# HTML, so there is nothing to inject. Removing it means replacing the library's
+# model encoding.
+/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; worker-src 'self' blob:; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()

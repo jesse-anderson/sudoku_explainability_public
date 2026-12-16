@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>How it works: Explainable CP-SAT</title>
+    <meta name="description" content="How a constraint solver running in the browser explains a Sudoku step by step." />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Crect width='30' height='30' rx='5' fill='%232f5d8a'/%3E%3Cpath d='M10 3v24M20 3v24M3 10h24M3 20h24' stroke='%23fff' stroke-width='2'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" crossorigin href="/assets/how-BaiMW6H5.css">
+    <link rel="stylesheet" crossorigin href="/assets/style-B_-ZrpBc.css">
+  </head>
+  <body class="how">
+    <header class="top">
+      <p><a href="./">← Back to the explainer</a></p>
+      <h1>How it works</h1>
+      <p class="tagline">
+        How Google's CP-SAT solver, running in your browser, explains a Sudoku step by step, each step citing the
+        rules and facts it uses.
+      </p>
+    </header>
+
+    <main class="article">
+      <nav class="toc panel" aria-label="Contents">
+        <ol>
+          <li><a href="#problem">Solving versus explaining</a></li>
+          <li><a href="#model">The model: facts and rules</a></li>
+          <li><a href="#step">What a step is</a></li>
+          <li><a href="#tiers">Finding the next step: three tiers</a></li>
+          <li><a href="#browser">Running in your browser</a></li>
+          <li><a href="#solutions">Puzzles with several solutions</a></li>
+          <li><a href="#alternatives">Other steps, other paths, cheaper paths</a></li>
+          <li><a href="#limits">Limits</a></li>
+          <li><a href="#credits">Credits and sources</a></li>
+        </ol>
+      </nav>
+
+      <section id="problem">
+        <h2>1. Solving versus explaining</h2>
+        <p>
+          A constraint solver finishes a 9×9 Sudoku in milliseconds, but it cannot tell you <em>why</em> the answer is
+          what it is. CP-SAT does not expose its internal propagation, and even if it did, its trace
+          would be a log of search decisions that few people could follow as an argument.
+        </p>
+        <p>
+          This project builds explanations on top of the solver instead, following the step-wise method of Bogaerts,
+          Gamba and Guns (2021). An explanation is a sequence of small steps, each one citing a few rules and a few
+          facts already known, and each one as cheap to follow as possible. Sudoku is the first example
+          because people already know how it is reasoned about, which makes the output easy to judge.
+        </p>
+        <figure>
+          <svg viewBox="0 0 760 175" role="img" aria-labelledby="fig-pipeline">
+            <title id="fig-pipeline">From a puzzle to explained steps</title>
+            <defs>
+              <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0,0 L10,5 L0,10 z" class="ink-fill" />
+              </marker>
+            </defs>
+            <g class="box"><rect x="10" y="40" width="130" height="70" rx="8" /><text x="75" y="70">Puzzle</text><text x="75" y="90" class="small">81 cells, givens</text></g>
+            <g class="box"><rect x="180" y="40" width="150" height="70" rx="8" /><text x="255" y="70">CP-SAT model</text><text x="255" y="90" class="small">729 facts, 324 rules</text></g>
+            <g class="box accent"><rect x="370" y="25" width="190" height="100" rx="8" /><text x="465" y="55">Explainer</text><text x="465" y="77" class="small">tier 1 → tier 2 → tier 3</text><text x="465" y="97" class="small">thousands of small solves</text></g>
+            <g class="box"><rect x="600" y="40" width="150" height="70" rx="8" /><text x="675" y="70">Steps</text><text x="675" y="90" class="small">rules + premises ⇒ fact</text></g>
+            <path d="M140,75 H176" class="line" marker-end="url(#arrow)" />
+            <path d="M330,75 H366" class="line" marker-end="url(#arrow)" />
+            <path d="M560,75 H596" class="line" marker-end="url(#arrow)" />
+            <path d="M465,125 V140 H270 V112" class="line dashed" marker-end="url(#arrow)" />
+            <text x="365" y="162" class="small">questions: "is this forced? why?"</text>
+          </svg>
+          <figcaption>The explainer never asks the solver for the answer, only whether a fact is forced and by which rules.</figcaption>
+        </figure>
+      </section>
+
+      <section id="model">
+        <h2>2. The model: facts and rules</h2>
+        <p>
+          The puzzle becomes 729 true/false variables, one per cell and digit: "r3c5 holds a 7". These are the
+          <strong>facts</strong> the explanation talks about. A given digit makes one fact true.
+        </p>
+        <p>
+          The rules of Sudoku become 324 constraints, each saying that exactly one of nine facts is true. Each constraint
+          is a named <strong>rule</strong> that an explanation can cite:
+        </p>
+        <figure>
+          <svg viewBox="0 0 760 190" role="img" aria-labelledby="fig-rules">
+            <title id="fig-rules">The four kinds of rule, each "exactly one of nine"</title>
+            <g transform="translate(20,10)"><use href="#mini" /><rect x="40" y="20" width="10" height="10" class="hl" /><text x="45" y="120" class="small">a cell holds one digit</text><text x="45" y="138" class="small muted-text">81 rules</text></g>
+            <g transform="translate(210,10)"><use href="#mini" /><rect x="0" y="20" width="90" height="10" class="hl" /><text x="45" y="120" class="small">a row holds each digit once</text><text x="45" y="138" class="small muted-text">9 rows × 9 digits</text></g>
+            <g transform="translate(400,10)"><use href="#mini" /><rect x="40" y="0" width="10" height="90" class="hl" /><text x="45" y="120" class="small">a column holds each digit once</text><text x="45" y="138" class="small muted-text">9 columns × 9 digits</text></g>
+            <g transform="translate(590,10)"><use href="#mini" /><rect x="30" y="30" width="30" height="30" class="hl" /><text x="45" y="120" class="small">a box holds each digit once</text><text x="45" y="138" class="small muted-text">9 boxes × 9 digits</text></g>
+            <defs>
+              <g id="mini">
+                <!-- Inline styles: document CSS does not reach into <use> copies. -->
+                <rect x="0" y="0" width="90" height="90" class="grid-bg" />
+                <path d="M10,0V90M20,0V90M40,0V90M50,0V90M70,0V90M80,0V90M0,10H90M0,20H90M0,40H90M0,50H90M0,70H90M0,80H90" class="thin" />
+                <path d="M30,0V90M60,0V90M0,30H90M0,60H90" class="thick" />
+                <rect x="0" y="0" width="90" height="90" class="frame" />
+              </g>
+            </defs>
+          </svg>
+          <figcaption>
+            Each rule is one CP-SAT constraint, "the sum of these nine facts is 1". A cell rule ranges over the nine
+            digits of one cell; the others range over nine cells for one digit.
+          </figcaption>
+        </figure>
+        <p>
+          Nothing else is Sudoku-specific. Any CP-SAT model works if its constraints are grouped into rules and the
+          variables to explain are registered as facts. Constraints outside every rule are "background": always
+          assumed, never cited.
+        </p>
+      </section>
+
+      <section id="step">
+        <h2>3. What a step is</h2>
+        <p>
+          A step says: <em>given these known facts (premises), and these rules, this new fact must hold.</em> It is
+          correct when the rules and premises together leave no solution in which the new fact is false. It is
+          <strong>minimal</strong> when no rule or premise can be dropped without losing that. (Rules are always
+          minimal. In tier 3 the premises come straight from the solver's core, which is close to minimal: on the
+          hardest puzzle, minimizing them further would have removed 0.3% of them.)
+        </p>
+        <figure>
+          <svg viewBox="0 0 760 140" role="img" aria-labelledby="fig-step">
+            <title id="fig-step">A naked single as a step</title>
+            <g class="chip premise"><rect x="6" y="20" width="262" height="44" rx="22" /><text x="137" y="47">premises: r5c5 ≠ 1, 2, 3, 4, 6, 7, 8, 9</text></g>
+            <text x="286" y="48" class="op">+</text>
+            <g class="chip rule"><rect x="304" y="20" width="210" height="44" rx="8" /><text x="409" y="47">rule: r5c5 holds one digit</text></g>
+            <text x="536" y="48" class="op">⇒</text>
+            <g class="chip derived"><rect x="560" y="20" width="150" height="44" rx="22" /><text x="635" y="47">r5c5 = 5</text></g>
+            <text x="380" y="105" class="small">cost = 5 × rules + 1 × premises = 5 + 8 = 13</text>
+          </svg>
+          <figcaption>The engine finds this without knowing what a "naked single" is; the name is attached afterwards from the step's shape.</figcaption>
+        </figure>
+        <p>
+          Each step has a <strong>cost</strong>: 5 for each rule it cites and 1 for each premise, as in the papers
+          (rules are harder to hold in mind than facts). At every point the explainer takes the cheapest step
+          available. In practice, after a digit is placed, the cheapest steps are the
+          bookkeeping eliminations it causes (cost 6), then singles (13), then pointing pairs, then the rest. The page
+          hides bookkeeping by default.
+        </p>
+      </section>
+
+      <section id="tiers">
+        <h2>4. Finding the next step: three tiers</h2>
+        <p>
+          The engine looks for the next step in tiers, cheapest first, and only moves to a more expensive tier when
+          the cheaper ones find nothing.
+        </p>
+        <figure>
+          <svg viewBox="0 0 760 250" role="img" aria-labelledby="fig-tiers">
+            <title id="fig-tiers">Three tiers, cheapest first</title>
+            <g class="tier t1"><rect x="20" y="10" width="720" height="62" rx="8" /><text x="40" y="36" class="left">Tier 1: one rule at a time</text><text x="40" y="58" class="left small">Enumerate the solutions of one rule with the known facts; anything constant is forced. Singles, eliminations.</text></g>
+            <g class="tier t2"><rect x="60" y="92" width="640" height="62" rx="8" /><text x="80" y="118" class="left">Tier 2: two rules that share an unknown fact</text><text x="80" y="140" class="left small">The same, for pairs of rules. Finds pointing and box–line reductions.</text></g>
+            <g class="tier t3"><rect x="100" y="174" width="560" height="62" rx="8" /><text x="120" y="200" class="left">Tier 3: the whole model</text><text x="120" y="222" class="left small">Refute a fact; shrink the solver's infeasibility core until nothing can be removed.</text></g>
+            <path d="M380,72 V90" class="line" marker-end="url(#arrow2)" />
+            <path d="M380,154 V172" class="line" marker-end="url(#arrow2)" />
+            <defs><marker id="arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="ink-fill" /></marker></defs>
+          </svg>
+        </figure>
+        <h3>Tiers 1 and 2: small models</h3>
+        <p>
+          For one rule (or two), the engine builds a small model containing only those constraints and the facts
+          already known, and asks CP-SAT for all of its solutions. A fact that takes the same value in every solution
+          is forced by those rules alone. The step then cites only the known facts it needs.
+        </p>
+        <h3>Tier 3: infeasibility cores</h3>
+        <p>
+          Every rule gets an on/off switch (an enforcement literal) passed to CP-SAT as an assumption. Asking the solver
+          to make a candidate fact false, with every rule switched on, is infeasible if the fact is forced; CP-SAT then
+          returns a <em>core</em>, a subset of the switches that is already contradictory. Cores are not minimal, so the
+          engine shrinks them by deletion. Whenever a smaller set is
+          still infeasible it jumps to the solver's core for that set, which often removes many rules at once.
+        </p>
+      </section>
+
+      <section id="browser">
+        <h2>5. Running in your browser</h2>
+        <p>
+          Everything runs on your device; nothing is sent to a server. A full explanation takes thousands of small
+          solver calls (about 6,000 for an easy puzzle, 13,000 for a hard one), so the explainer runs in a Web Worker and spreads its independent questions over a pool
+          of solver workers, each with its own copy of CP-SAT compiled to WebAssembly. The hardest steps use a small
+          companion build of the solver that keeps a model loaded and answers many related questions quickly. The
+          explanation is the same with any number of workers (and was identical in Chrome and Firefox), and a saved
+          explanation is re-proved step by step when it is loaded.
+        </p>
+      </section>
+
+      <section id="solutions">
+        <h2>6. Puzzles with several solutions</h2>
+        <p>
+          Every step proves a fact true in <em>all</em> solutions, so the explanation does not depend on which solution
+          the solver happens to find. Before
+          explaining, it counts solutions by finding one, adding a clause that forbids it, and asking again (up to 20).
+          A proper Sudoku costs two solves to confirm.
+        </p>
+        <p>
+          When a puzzle has several solutions, explaining continues until nothing more is forced. That is a
+          <strong>choice point</strong>: the engine picks the cell where the remaining solutions differ that has the
+          fewest options, assumes the option most solutions share, and keeps explaining. Every other option is a button;
+          its branch is explained only when you pick it.
+        </p>
+        <figure>
+          <svg viewBox="0 0 760 200" role="img" aria-labelledby="fig-tree">
+            <title id="fig-tree">Choice points as a tree of segments</title>
+            <g class="box"><rect x="10" y="80" width="150" height="44" rx="8" /><text x="85" y="107" class="small">forced steps</text></g>
+            <g class="choice-node"><path d="M200,102 l18,-18 l18,18 l-18,18 z" /><text x="218" y="140" class="small">r1c3?</text></g>
+            <g class="box"><rect x="280" y="30" width="150" height="44" rx="8" /><text x="355" y="50" class="small">assume r1c3 = 4</text><text x="355" y="65" class="small muted-text">4 solutions</text></g>
+            <g class="box faded-box"><rect x="280" y="130" width="150" height="44" rx="8" /><text x="355" y="150" class="small">assume r1c3 = 2</text><text x="355" y="165" class="small muted-text">on request</text></g>
+            <g class="choice-node"><path d="M470,52 l18,-18 l18,18 l-18,18 z" /><text x="488" y="90" class="small">r2c7?</text></g>
+            <g class="box"><rect x="550" y="10" width="190" height="40" rx="8" /><text x="645" y="35" class="small">assume r2c7 = 3 → solved</text></g>
+            <g class="box faded-box"><rect x="550" y="60" width="190" height="40" rx="8" /><text x="645" y="85" class="small">r2c7 = 4 (on request)</text></g>
+            <path d="M160,102 H196" class="line" /><path d="M236,102 L276,52" class="line" /><path d="M236,102 L276,152" class="line dashed" />
+            <path d="M430,52 H466" class="line" /><path d="M506,52 L546,30" class="line" /><path d="M506,52 L546,80" class="line dashed" />
+          </svg>
+          <figcaption>The "Six solutions" preset: the default path makes three assumptions; other branches are explained on demand.</figcaption>
+        </figure>
+      </section>
+
+      <section id="alternatives">
+        <h2>7. Other steps, other paths, cheaper paths</h2>
+        <p>
+          At most points there are several equally cheap next steps; on an easy puzzle, eight hidden singles at cost
+          13 is normal. Select a step and choose <em>Other ways to make a step here</em> to see them, and
+          <em>Follow instead</em> to explain the rest of the puzzle from a different choice.
+        </p>
+        <p>
+          Taking the cheapest step every time does not give the cheapest explanation overall. On the easy puzzle, a
+          different cost-13 single at step 127 led to a complete explanation of total cost 1731 against the greedy
+          path's 1737. <em>Find a cheaper path</em> searches for such paths automatically.
+        </p>
+        <h3>Explanations as a graph of states</h3>
+        <p>
+          The search treats every explanation as a walk through a graph. A <em>node</em> is a state of knowledge: which
+          facts are known. An <em>edge</em> is a move: one step, plus the cheapest bookkeeping steps that follow from it. Most
+          steps do not depend on each other, so taking A then B lands in the same state as B then A, and the two paths
+          merge. Nodes are identified by their known facts, so a state is worked out once however many paths reach
+          it, and it remembers the cheapest known cost to finish from there.
+        </p>
+        <p>
+          The search tries runner-up moves along the best path so far and finishes each one greedily, stopping early
+          when it reaches a state whose cost to finish is already known. Paths merge often, so most of these finishes
+          are short. The result is the cheapest explanation found in the time allowed; a cheaper one may exist.
+        </p>
+        <p>
+          The <a href="./#graph">reasoning graph</a> on the main page shows the structure of whichever path you are
+          viewing: each step placed by how long a chain of earlier steps it rests on, with lines to the steps whose
+          facts it uses.
+        </p>
+      </section>
+
+      <section id="limits">
+        <h2>8. Limits</h2>
+        <ul>
+          <li>On the hardest puzzles, tier-3 steps are minimal but large (dozens of rules): their reasoning spans the grid.</li>
+          <li>Tier-3 steps cite a minimal set of rules, but a cheaper step may exist; the OCUS algorithm of Gamba, Bogaerts and Guns would find the cheapest.</li>
+          <li>The cheaper-path search stops when its time budget runs out, so it cannot prove that an explanation is the cheapest.</li>
+          <li>Constraints over interval variables (scheduling constraints) are not supported by the engine yet.</li>
+        </ul>
+      </section>
+
+      <section id="credits">
+        <h2>9. Credits and sources</h2>
+        <ul>
+          <li>
+            B. Bogaerts, E. Gamba, T. Guns. <a href="https://arxiv.org/abs/2006.06343">A framework for step-wise
+            explaining how to solve constraint satisfaction problems</a>. Artificial Intelligence, 2021.
+          </li>
+          <li>
+            E. Gamba, B. Bogaerts, T. Guns. <a href="https://arxiv.org/abs/2105.11763">Efficiently explaining CSPs with
+            unsatisfiable subset optimization</a>. IJCAI 2021.
+          </li>
+          <li>
+            L. Perron, F. Didier. <a href="https://developers.google.com/optimization/cp/cp_solver">CP-SAT</a>, Google
+            OR-Tools. Version 9.15 here, compiled to WebAssembly by <a href="https://github.com/Axelwickm/or-tools-wasm">cp-sat-wasm</a> (Apache-2.0); see <a href="./THIRD_PARTY_NOTICES.txt">third-party notices</a>.</li>
+          <li>Easy preset: the example puzzle from the Wikipedia Sudoku article. Very hard preset: Arto Inkala, 2012.</li>
+        </ul>
+        <p><a href="./">← Back to the explainer</a></p>
+      </section>
+    </main>
+  </body>
+</html>
